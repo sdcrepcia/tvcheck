@@ -55,6 +55,7 @@ canvas{display:block;width:240px;height:160px;image-rendering:pixelated;margin-t
   <button id="bBench">Run speed test</button>
   <button id="bAudio">Test sound</button>
   <button id="bRep">Show text report</button>
+  <button id="bClear">Clear saved keys</button>
 </div>
 
 <section class="box">
@@ -125,6 +126,11 @@ function logLine(txt) {
 function renderSeen() {
   $('seen').innerHTML = [...seen.values()].map(s => '<span>' + s.label + ' (' + s.kc + ') x' + s.n + '</span>').join('');
 }
+const SK = 'tvcheck.seen';
+function save() { try { localStorage.setItem(SK, JSON.stringify([...seen].map(([id, s]) => Object.assign({id}, s)))); } catch (e) {} }
+try { JSON.parse(localStorage.getItem(SK) || '[]').forEach(o => seen.set(o.id, o)); } catch (e) {}
+try { const lk = localStorage.getItem('tvcheck.last'); if (lk) $('lastmeta').textContent = 'Last key before this page loaded: ' + lk; } catch (e) {}
+renderSeen();
 addEventListener('keydown', e => {
   e.preventDefault();
   const id = keyId(e);
@@ -132,15 +138,17 @@ addEventListener('keydown', e => {
     down[id] = performance.now();
     if (!seen.has(id)) seen.set(id, {label: name(e), kc: e.keyCode, n: 0, hold: 0});
     seen.get(id).n++;
+    save();
+    try { localStorage.setItem('tvcheck.last', name(e) + ' (' + e.keyCode + ')'); } catch (_) {}
     logLine('down  key=' + e.key + ' code=' + e.code + ' keyCode=' + e.keyCode);
     renderSeen();
   }
   $('last').textContent = name(e);
   $('lastmeta').textContent = 'keyCode ' + e.keyCode + '   code ' + (e.code || 'none') + (e.repeat ? '   (held)' : '');
   if (e.keyCode === 13 || e.keyCode === 23) { const a = document.activeElement; if (a && a.tagName === 'BUTTON' && !e.repeat) a.click(); }
-  const b = [$('bBench'), $('bAudio'), $('bRep')], i = b.indexOf(document.activeElement);
-  if (e.keyCode === 37 || e.keyCode === 38) b[(i + 2) % 3].focus();
-  if (e.keyCode === 39 || e.keyCode === 40) b[(i + 1) % 3].focus();
+  const b = [...document.querySelectorAll('button')], i = b.indexOf(document.activeElement);
+  if (e.keyCode === 37 || e.keyCode === 38) b[(i + b.length - 1) % b.length].focus();
+  if (e.keyCode === 39 || e.keyCode === 40) b[(i + 1) % b.length].focus();
 }, true);
 addEventListener('keyup', e => {
   const id = keyId(e);
@@ -149,6 +157,9 @@ addEventListener('keyup', e => {
 history.pushState({}, '');
 addEventListener('popstate', () => {
   logLine('BACK detected (popstate)');
+  const bid = 'BACK|popstate|0';
+  if (!seen.has(bid)) seen.set(bid, {label: 'Back (browser event)', kc: 0, n: 0, hold: 0});
+  seen.get(bid).n++; save(); renderSeen();
   $('last').textContent = 'Back';
   $('lastmeta').textContent = 'browser back event (no key event)';
   history.pushState({}, '');
@@ -206,6 +217,12 @@ $('bRep').onclick = () => {
   const t = lines.join('\n');
   $('rep').textContent = t;
   if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {});
+};
+$('bClear').onclick = () => {
+  seen.clear(); save();
+  try { localStorage.removeItem('tvcheck.last'); } catch (e) {}
+  renderSeen(); $('log').innerHTML = '';
+  $('last').textContent = 'Press a button'; $('lastmeta').textContent = 'Saved keys cleared.';
 };
 </script>
 </body>
