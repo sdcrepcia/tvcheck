@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Emulator check</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#0f380f;--panel:#1a441a;--line:#306230;--fg:#9bbc0f;--hi:#d4e79a}
+*{box-sizing:border-box}
+html{font-size:clamp(13px,1.6vw,26px)}
+body{margin:0;padding:1.2rem 1.6rem;background:var(--bg);color:var(--fg);font-family:system-ui,Roboto,sans-serif;line-height:1.35}
+h1{margin:0;font-size:1.9rem;color:var(--hi)}
+h2{margin:0 0 .5rem;font-size:1.15rem;color:var(--hi)}
+.sub{margin:.2rem 0 1rem}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.box{background:var(--panel);border:2px solid var(--line);border-radius:6px;padding:.8rem 1rem}
+ul{list-style:none;margin:0;padding:0}
+#env li{display:grid;grid-template-columns:4.2rem 11rem 1fr;gap:.4rem;padding:.15rem 0;border-bottom:1px solid var(--line)}
+.tag{font-weight:700}
+li.miss .tag{color:var(--bg);background:var(--hi);text-align:center;border-radius:3px}
+li.miss .nm{font-weight:700;color:var(--hi)}
+.dt{opacity:.85;word-break:break-word}
+#last{font-size:2.6rem;font-weight:700;color:var(--hi);min-height:3.4rem;line-height:1.2}
+#lastmeta{min-height:1.4rem}
+#log li{font-family:ui-monospace,Consolas,monospace;font-size:.9rem;padding:.05rem 0}
+#seen{margin-top:.6rem;display:flex;flex-wrap:wrap;gap:.4rem}
+#seen span{border:1px solid var(--fg);border-radius:3px;padding:.05rem .45rem;font-size:.9rem}
+.actions{display:flex;gap:1rem;margin:1rem 0 .6rem}
+button{font:inherit;font-weight:700;color:var(--fg);background:var(--panel);border:3px solid var(--fg);border-radius:6px;padding:.6rem 1.2rem}
+button:focus{outline:none;background:var(--hi);color:var(--bg);border-color:var(--hi)}
+#bench,#rep{white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace;font-size:.95rem;min-height:1.4rem}
+canvas{display:block;width:240px;height:160px;image-rendering:pixelated;margin-top:.5rem;border:2px solid var(--line)}
+@media (max-width:700px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<h1>Emulator check</h1>
+<p class="sub">Press every button on your remote, then run the speed test.</p>
+
+<div class="grid">
+  <section class="box">
+    <h2>This TV</h2>
+    <ul id="env"></ul>
+  </section>
+  <section class="box">
+    <h2>Remote keys</h2>
+    <div id="last">Press a button</div>
+    <div id="lastmeta"></div>
+    <ul id="log"></ul>
+    <div id="seen"></div>
+  </section>
+</div>
+
+<div class="actions">
+  <button id="bBench">Run speed test</button>
+  <button id="bAudio">Test sound</button>
+  <button id="bRep">Show text report</button>
+</div>
+
+<section class="box">
+  <h2>Results</h2>
+  <div id="bench">Not run yet.</div>
+  <canvas id="view" width="240" height="160"></canvas>
+  <div id="rep"></div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const env = [];
+const row = (name, state, detail) => env.push({name, state, detail: detail || ''});
+function renderEnv() {
+  $('env').innerHTML = env.map(r =>
+    '<li class="' + r.state + '"><span class="tag">' + r.state.toUpperCase() + '</span><span class="nm">' +
+    r.name + '</span><span class="dt">' + r.detail + '</span></li>').join('');
+}
+
+/* ---------- feature checks ---------- */
+(function checks() {
+  const ua = navigator.userAgent, m = ua.match(/Chrom(?:e|ium)\/(\d+)/);
+  row('Browser engine', m ? (+m[1] >= 66 ? 'pass' : 'miss') : 'info', m ? 'Chromium ' + m[1] : ua);
+  row('Viewport', 'info', innerWidth + ' x ' + innerHeight + ' at ' + devicePixelRatio + 'x');
+  row('WebAssembly', typeof WebAssembly === 'object' ? 'pass' : 'miss');
+  let simd = false;
+  try { simd = WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11])); } catch (e) {}
+  row('WASM SIMD', simd ? 'pass' : 'info', simd ? '' : 'optional speed boost');
+  let g1 = false, g2 = false;
+  try { g1 = !!document.createElement('canvas').getContext('webgl'); } catch (e) {}
+  try { g2 = !!document.createElement('canvas').getContext('webgl2'); } catch (e) {}
+  row('WebGL', g1 ? 'pass' : 'miss', g2 ? 'WebGL 2 also available' : 'WebGL 1 only');
+  const AC = window.AudioContext || window.webkitAudioContext;
+  row('Web Audio', AC ? 'pass' : 'miss');
+  row('Audio worklet', AC && window.AudioWorklet ? 'pass' : 'info', 'low-latency audio path');
+  row('IndexedDB', window.indexedDB ? 'pass' : 'miss', 'saves and ROM library');
+  row('Shared memory', 'info',
+      'SharedArrayBuffer: ' + (typeof SharedArrayBuffer !== 'undefined') + ', isolated: ' + !!window.crossOriginIsolated);
+  row('Gamepad API', 'info', navigator.getGamepads ? 'present' : 'absent');
+  renderEnv();
+  if (navigator.storage && navigator.storage.estimate) {
+    navigator.storage.estimate().then(s => {
+      row('Storage quota', 'info', Math.round((s.quota || 0) / 1048576) + ' MB');
+      renderEnv();
+    }).catch(() => {});
+  }
+  let n = 0, t0 = 0;
+  requestAnimationFrame(function f(t) {
+    if (!t0) t0 = t;
+    if (++n < 90) return requestAnimationFrame(f);
+    const hz = Math.round(1000 / ((t - t0) / (n - 1)));
+    row('Screen refresh', hz >= 55 ? 'pass' : 'miss', '~' + hz + ' Hz');
+    renderEnv();
+  });
+})();
+
+/* ---------- remote key logger ---------- */
+const seen = new Map(), down = {};
+function keyId(e) { return (e.key || '?') + '|' + (e.code || '') + '|' + e.keyCode; }
+function name(e) { return e.key && e.key !== 'Unidentified' ? e.key : (e.code || 'key ' + e.keyCode); }
+function logLine(txt) {
+  const li = document.createElement('li');
+  li.textContent = txt;
+  const log = $('log');
+  log.insertBefore(li, log.firstChild);
+  while (log.children.length > 7) log.removeChild(log.lastChild);
+}
+function renderSeen() {
+  $('seen').innerHTML = [...seen.values()].map(s => '<span>' + s.label + ' (' + s.kc + ') x' + s.n + '</span>').join('');
+}
+addEventListener('keydown', e => {
+  e.preventDefault();
+  const id = keyId(e);
+  if (!e.repeat) {
+    down[id] = performance.now();
+    if (!seen.has(id)) seen.set(id, {label: name(e), kc: e.keyCode, n: 0, hold: 0});
+    seen.get(id).n++;
+    logLine('down  key=' + e.key + ' code=' + e.code + ' keyCode=' + e.keyCode);
+    renderSeen();
+  }
+  $('last').textContent = name(e);
+  $('lastmeta').textContent = 'keyCode ' + e.keyCode + '   code ' + (e.code || 'none') + (e.repeat ? '   (held)' : '');
+  if (e.keyCode === 13 || e.keyCode === 23) { const a = document.activeElement; if (a && a.tagName === 'BUTTON' && !e.repeat) a.click(); }
+  const b = [$('bBench'), $('bAudio'), $('bRep')], i = b.indexOf(document.activeElement);
+  if (e.keyCode === 37 || e.keyCode === 38) b[(i + 2) % 3].focus();
+  if (e.keyCode === 39 || e.keyCode === 40) b[(i + 1) % 3].focus();
+}, true);
+addEventListener('keyup', e => {
+  const id = keyId(e);
+  if (down[id]) { logLine('up    ' + name(e) + ' held ' + Math.round(performance.now() - down[id]) + ' ms'); delete down[id]; }
+}, true);
+history.pushState({}, '');
+addEventListener('popstate', () => {
+  logLine('BACK detected (popstate)');
+  $('last').textContent = 'Back';
+  $('lastmeta').textContent = 'browser back event (no key event)';
+  history.pushState({}, '');
+});
+$('bBench').focus();
+
+/* ---------- speed test ---------- */
+const tick = () => new Promise(r => setTimeout(r, 60));
+function cpuBench() {
+  const a = new Int32Array(65536); let x = 1; const t0 = performance.now(); let it = 0;
+  while (performance.now() - t0 < 1000) {
+    for (let i = 0; i < 200000; i++) { const j = (x >>> 3) & 65535; x = (Math.imul(x, 1103515245) + 12345 + a[j]) | 0; a[(x >>> 7) & 65535] = x; }
+    it += 200000;
+  }
+  return it / (performance.now() - t0) / 1000;
+}
+function drawBench() {
+  const v = $('view'), vc = v.getContext('2d'), off = document.createElement('canvas');
+  off.width = 240; off.height = 160;
+  const oc = off.getContext('2d'), img = oc.createImageData(240, 160), d = new Uint32Array(img.data.buffer);
+  for (let i = 0; i < d.length; i++) d[i] = 0xff000000 | ((i * 2654435761) >>> 8);
+  vc.imageSmoothingEnabled = false;
+  const N = 300, t0 = performance.now();
+  for (let f = 0; f < N; f++) { d[f] ^= 0xffffff; oc.putImageData(img, 0, 0); vc.drawImage(off, 0, 0, v.width, v.height); }
+  vc.getImageData(0, 0, 1, 1);
+  return N / ((performance.now() - t0) / 1000);
+}
+let benchText = 'Not run yet.';
+$('bBench').onclick = async () => {
+  $('bench').textContent = 'Running, about 3 seconds...'; await tick();
+  const cpu = cpuBench(); await tick();
+  const fps = drawBench();
+  benchText = 'CPU loop: ' + cpu.toFixed(1) + ' million iterations/s\nFrame upload + scale (240x160): ' + fps.toFixed(0) + ' frames/s';
+  $('bench').textContent = benchText;
+};
+
+/* ---------- sound test ---------- */
+$('bAudio').onclick = () => {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) { $('bench').textContent = 'No Web Audio support.'; return; }
+  const c = new AC(), o = c.createOscillator(), g = c.createGain();
+  g.gain.value = 0.12; o.frequency.value = 440; o.connect(g); g.connect(c.destination); o.start();
+  setTimeout(() => o.stop(), 400);
+  const info = 'Sound: state ' + c.state + ', ' + c.sampleRate + ' Hz, latency ' + (c.baseLatency ? (c.baseLatency * 1000).toFixed(0) + ' ms' : 'unknown');
+  benchText = benchText.split('\nSound:')[0] + '\n' + info;
+  $('bench').textContent = benchText;
+};
+
+/* ---------- text report ---------- */
+$('bRep').onclick = () => {
+  const lines = ['UA: ' + navigator.userAgent];
+  env.forEach(r => lines.push(r.state.toUpperCase() + ' ' + r.name + ': ' + r.detail));
+  lines.push(benchText, 'Keys seen:');
+  seen.forEach(s => lines.push('  ' + s.label + ' keyCode ' + s.kc + ' x' + s.n));
+  const t = lines.join('\n');
+  $('rep').textContent = t;
+  if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {});
+};
+</script>
+</body>
+</html>
